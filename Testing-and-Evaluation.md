@@ -77,7 +77,7 @@ Jackson and schema-shape assertions; `ReportBuilder` content ordering;
 
 A demonstration video is available at:
 
-> **[YouTube link — insert before submission]**
+> **[YouTube link, at some point? maybe?]**
 
 The video walks through three use cases required by the course rubric —
 a fully correct submission, a partially correct submission, and a
