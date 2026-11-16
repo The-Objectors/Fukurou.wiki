@@ -6,8 +6,8 @@ COMP 3607 Object Oriented Programming II group project (2026/2027 Semester 1).
 
 ## Wiki pages
 
-- **Home** — project overview, team, scope, setup, usage, testing.
-- [Design and API](Design-and-API) — architecture, design patterns, SOLID
+- [Home] — project overview, team, scope, setup, usage, testing.
+- [API Guide] — architecture, design patterns, SOLID
   principles, event handlers, telemetry model, and report API.
 
 ## Project purpose
