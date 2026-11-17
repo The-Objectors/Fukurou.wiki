@@ -1,8 +1,11 @@
-# Fukurou
+# Fukurou(梟）
 
-Fukurou is a BlueJ extension that records selected coding-session activity
-and exports telemetry as JSON and a PDF summary. It was developed for the
-COMP 3607 Object Oriented Programming II group project (2026/2027 Semester 1).
+Fukurou is a BlueJ extension that collects programming session data; outputting
+usage metric summaries in JSON and PDF formats. The name, Fukurou comes from 
+the Japanese word 梟, meaning owl; Fukurou always keeps an eye on the user!
+
+Developed for the COMP3607 Object Oriented Programming II group project 
+(2026/2027 Semester 1).
 
 ## Wiki pages
 
