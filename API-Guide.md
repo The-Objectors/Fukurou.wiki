@@ -1,131 +1,180 @@
 # API Guide
 
-This page summarises the extension's main classes by role. JavaDoc for each
-public class and method is written directly in the source.
+This page describes Fukurou's packages and the public behaviour of each class.
+Full JavaDoc is written in the source; see [Generating the JavaDoc](#generating-the-javadoc).
+For diagrams of how the classes relate, see [[Class Diagrams]].
+
+## Generating the JavaDoc
+
+```powershell
+mvn javadoc:javadoc
+```
+
+The HTML documentation is written to `target/reports/apidocs/index.html`.
 
 ## Package layout
 
-All classes live in `com.fukurou`. Classes are grouped by role:
+| Package | Classes | Responsibility |
+|---|---|---|
+| `com.fukurou` | [`Fukurou`][Fukurou] | Extension entry point: registers listeners, exports on shutdown. |
+| `com.fukurou.handlers` | [`CompileHandler`][CompileHandler], [`LifecycleHandler`][LifecycleHandler], [`InvocationHandler`][InvocationHandler], [`EditorActivityHandler`][EditorActivityHandler] | Turn BlueJ and JavaFX callbacks into telemetry updates. |
+| `com.fukurou.telemetry` | [`TelemetryData`][TelemetryData], [`SessionMetadata`][SessionMetadata], [`CompileData`][CompileData], [`LifecycleData`][LifecycleData], [`InvocationData`][InvocationData], [`EditorData`][EditorData], [`EventLog`][EventLog], [`TelemetryEvent`][TelemetryEvent] | Hold session counters, derived metrics and the timestamped event log. |
+| `com.fukurou.report` | [`Generator`][Generator], [`JsonGenerator`][JsonGenerator], [`PdfGenerator`][PdfGenerator], [`ReportBuilder`][ReportBuilder], [`ReportRenderer`][ReportRenderer], [`Charts`][Charts], [`OutputPaths`][OutputPaths], [`PdfExportMenuGenerator`][PdfExportMenuGenerator] | Produce the JSON file and the PDF report. |
+| `com.fukurou.report.block` | [`ReportBlock`][ReportBlock], [`TextBlock`][TextBlock], [`ChartBlock`][ChartBlock], [`RowBlock`][RowBlock], [`TextWrapper`][TextWrapper] | Layout elements that make up a PDF page. |
 
-- **Extension entry point:** `Fukurou`.
-- **Event handlers:** `CompileHandler`, `LifecycleHandler`,
-  `InvocationHandler`, `EditorActivityHandler`.
-- **Telemetry models:** `TelemetryData`, `EventLog`, `TelemetryEvent`,
-  `CompileData`, `LifecycleData`, `InvocationData`, `EditorData`,
-  `SessionMetadata`.
-- **Report generators:** `Generator` (interface), `JsonGenerator`,
-  `PdfGenerator`.
-- **UI integration:** `PdfExportMenuGenerator`.
+## `com.fukurou`
 
-## Extension entry point
+### `Fukurou`
 
-[`Fukurou`](https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/Fukurou.java)
-extends BlueJ's `Extension`.
+Extends BlueJ's `Extension`. It creates one `TelemetryData` and passes each
+handler the parts of it that the handler updates.
 
-- `startup(BlueJ)` registers the compile, class, package, and invocation
-  listeners, starts `EditorActivityHandler` on the JavaFX thread, and
-  registers the PDF export menu item.
-- `terminate()` finalizes session metadata via
-  `TelemetryData.finishSession()` and generates JSON and PDF output.
-- `isCompatible()` checks the BlueJ Extensions API major version.
+| Method | Behaviour |
+|---|---|
+| `startup(BlueJ bluej)` | Registers `LifecycleHandler` as package and class listener, `CompileHandler` as compile listener and `InvocationHandler` as invocation listener; starts `EditorActivityHandler`; installs the **Tools → Export Fukurou PDF Report** menu item. |
+| `terminate()` | Calls `TelemetryData.finishSession()`, writes the JSON file, then writes the PDF report. A JSON failure is logged and does not stop the PDF export. |
+| `isCompatible()` | Returns `true` when the BlueJ Extensions API major version is 3 or higher. |
+| `getName()`, `getVersion()`, `getDescription()`, `getURL()` | Identify the extension in **Help → Installed Extensions**. |
 
-## Event handlers
+## `com.fukurou.handlers`
 
-Handlers translate BlueJ callbacks into updates of the telemetry models
-and the shared `EventLog`. Each handler receives its data model and the
-event log through its constructor. On each BlueJ callback, the handler
-updates the relevant model and records a `TelemetryEvent`.
+Each handler receives its telemetry model, and where relevant the shared
+`EventLog`, through its constructor. On each callback it updates the model and
+records a `TelemetryEvent`.
 
 ### `CompileHandler`
 
-Implements `bluej.extensions2.event.CompileListener`. Callbacks are
-`compileStarted`, `compileSucceeded`, `compileFailed`, `compileError`,
-and `compileWarning`.
+Implements `CompileListener`.
 
-- `compileStarted` increments `compileCount` and stores the start time.
-- `compileSucceeded` / `compileFailed` increment the success or failure
-  counter and record the elapsed milliseconds against the start time.
-- `compileError` increments `compileError`, appends the trimmed error
-  message to `errorInfo`, and records a timeline event with the line
-  number.
-- `compileWarning` increments `compileWarn` and records the warning.
-- Files from `CompileEvent.getFiles()` are recorded as comma-separated
-  names on the compile event.
+| Callback | Effect on `CompileData` | Event recorded |
+|---|---|---|
+| `compileStarted` | `countIncrease()`; stores the start time | `compile / start`, file names |
+| `compileSucceeded` | `successIncrease()` | `compile / success`, elapsed time in ms |
+| `compileFailed` | `failIncrease()` | `compile / fail`, elapsed time in ms |
+| `compileError` | `errorIncrease()`; `addErrorInfo(message)` (trimmed, or `"(no error message)"` if blank) | `compile / error`, `"Line N: message"` |
+| `compileWarning` | `warnIncrease()` | `compile / warning`, message |
+
+File names from `CompileEvent.getFiles()` are stored comma-separated in the
+event's `name` field.
 
 ### `LifecycleHandler`
 
-Implements `ClassListener` and `PackageListener`. Callbacks are
-`classStateChanged`, `classNameChanged`, `classRemoved`, `packageOpened`,
-and `packageClosing`.
+Implements `ClassListener` and `PackageListener`.
 
-- **Class creation vs. modification.** Tracked per project: the first
-  event for an unseen class name in a project is logged as `create`;
-  subsequent events are `modify`. `knownClassesPerProject` in
-  `LifecycleData` backs this check.
-- **Project resolution.** `resolveProject()` retries
-  `event.getBClass().getPackage().getProject().getName()` when
-  `currentProjectName` is null. If `ProjectNotOpenException` or
-  `PackageNotFoundException` is thrown, the event fired with no project
-  open and `"unknown"` is recorded.
-- **Method definitions.** `BClass.getDeclaredMethods()` runs on each
-  class state change. The count is compared with the previous count for
-  that class, and any increase or decrease is logged as a `modify` event
-  with the delta in the `detail` field.
+| Callback | Behaviour |
+|---|---|
+| `classStateChanged` | The first event for a class not yet seen in the project is logged as `class / create`; later events are `class / modify`. It then compares the class's `getDeclaredMethods()` count with the previous count and logs the change (`baseline: N method(s)`, `+ N method(s)` or `- N method(s)`) in the event's `detail`. |
+| `classNameChanged` | Counts a modification and logs `class / modify` with `renamed from <old name>`. |
+| `classRemoved` | Calls `LifecycleData.classDelete` and logs `class / delete`. |
+| `packageOpened` | Stores the project name and folder (used later for output paths), counts the open and logs `project / open`. |
+| `packageClosing` | Clears the current project, counts the close and logs `project / close`. |
+
+When no project name is stored yet, the private `resolveProject` method reads
+it from the event's class. If that throws `ProjectNotOpenException` or
+`PackageNotFoundException`, the project is recorded as `"unknown"`.
 
 ### `InvocationHandler`
 
-Implements `InvocationFinishedListener`. `invocationFinished` classifies
-the outcome:
+Implements `InvocationFinishedListener`. `invocationFinished` classifies the
+outcome:
 
-- `NORMAL_EXIT` increments `invocations` unless the result is a `BObject`
-  (a constructor call, not a method run).
-- `EXCEPTION_EXIT` increments both `invocations` and `runtimeExceptions`.
-- `TERMINATED_EXIT` increments both `invocations` and
-  `userTerminations`.
+| Outcome | Effect on `InvocationData` | Event recorded |
+|---|---|---|
+| `NORMAL_EXIT` | `invocationsIncrease()`, unless the result is a `BObject` (a constructor call, which is not counted) | `execute / success` |
+| `EXCEPTION_EXIT` | `runtimeExceptionsIncrease()`, which also increases the invocation total | `execute / fail` |
+| `TERMINATED_EXIT` | `userTerminationsIncrease()`, which also increases the invocation total | `execute / fail` |
+
+If reading the invocation result throws, the result is treated as `null` so the
+outcome is still recorded.
 
 ### `EditorActivityHandler`
 
-`start()` attaches `KEY_PRESSED` / `KEY_RELEASED` event filters to every
-BlueJ `Window`, and to any window opened during the session, on the
-JavaFX thread. A keystroke is counted as an editing keystroke only if:
+Not a BlueJ listener: it observes JavaFX key events directly. `start()` runs on
+the JavaFX thread and attaches `KEY_PRESSED` and `KEY_RELEASED` filters to every
+open `Window` and to every window opened later. A key press is passed to
+`EditorData.recordKeystroke` only if:
 
-- the key is not a modifier, navigation, or function key, and
-- the shortcut modifier is not held, and
-- the event target is inside the BlueJ editor (`bluej.editor`).
+- it is not a key that is already held down (auto-repeat is ignored),
+- it is not a modifier, navigation or function key,
+- the shortcut modifier (Ctrl) is not held, and
+- the event target belongs to the BlueJ editor (`bluej.editor` classes).
 
-Interval and burst calculations are delegated to `EditorData`.
+## `com.fukurou.telemetry`
 
-## Telemetry model
+| Class | Purpose |
+|---|---|
+| `TelemetryData` | Root object that owns every model below. `finishSession()` fixes the session end time; `updateSessionSnapshot()` updates it for a mid-session export. Serialised with the keys `session`, `compile`, `lifecycle`, `invocations`, `editor_activity`, `events`. |
+| `SessionMetadata` | Student-ID placeholder, start time (set on creation) and end time. After `finish()`, later snapshots no longer change the end time. |
+| `CompileData` | Compile counters (`compileCount`, `compileSuccess`, `compileFail`, `compileError`, `compileWarn`) and the list of error messages, `errorInfo`. |
+| `LifecycleData` | Class create, modify and delete counts; projects opened and closed; total method definitions; modifications per project; the set of known classes per project; the current project's name and folder. |
+| `InvocationData` | Invocation total, runtime exceptions and user terminations. |
+| `EditorData` | Typing metrics derived from keystroke times. See below. |
+| `EventLog` | Thread-safe list of `TelemetryEvent`s shared by the handlers. `record(...)` appends; `getEvents()` returns a copy. |
+| `TelemetryEvent` | One event: `target` (`class`, `project`, `compile`, `execute`), `type` (`create`, `modify`, `delete`, `open`, `close`, `start`, `success`, `fail`, `error`, `warning`), optional `name`, `project` and `detail`, and an ISO-8601 `timestamp`. |
 
-- `TelemetryData`: the root object passed to both generators. It groups
-  the session metadata, the four category models, and the event log.
-  `finishSession()` records the session end time. Serialized as one JSON
-  object with keys `session`, `compile`, `lifecycle`, `invocations`,
-  `editor_activity`, and `events`.
-- `TelemetryEvent`: one timestamped event with a target (`CLASS`,
-  `PROJECT`, `COMPILE`, `EXECUTE`), a type (`CREATE`, `MODIFY`, `DELETE`,
-  `OPEN`, `CLOSE`, `START`, `SUCCESS`, `FAIL`, `ERROR`, `WARNING`), an
-  optional name, project, and detail. Timestamps are ISO-8601 strings.
-- `EventLog`: synchronized `ArrayList<TelemetryEvent>` shared by all
-  handlers. `getEvents()` returns a defensive copy.
-- `CompileData`, `LifecycleData`, `InvocationData`, `EditorData`:
-  category counters and derived measures. Getters that return `null` mean
-  "metric not yet computable".
-- `SessionMetadata`: student-ID placeholder and session timestamps.
-  Active time is the sum of gaps between events, capped at 5 minutes per
-  gap. Idle time is total minus active.
+### How `EditorData` classifies typing
 
-## Report API
+Each gap between two keystrokes is compared with two thresholds (defaults:
+pause 2 000 ms, idle 15 000 ms):
 
-`Generator` defines the report-generation contract:
-`generate(TelemetryData) throws IOException`. Two implementations:
+| Gap | Classification |
+|---|---|
+| Less than 2 s | Part of the current typing burst. |
+| 2 s up to 15 s | A **pause**: ends the burst. |
+| 15 s or more | An **idle period**: ends the burst, starts a new edit session and is added to idle time. |
 
-- `JsonGenerator`: serializes the `TelemetryData` root with Jackson to a
-  `.json` file. Directory and filename are chosen inline.
-- `PdfGenerator`: builds a PDF using PDFBox. Report text is produced by
-  the private `createReportLines(TelemetryData)` method; page layout is
-  handled inside `generate()`.
+Active typing time is the sum of all gaps under 15 s. Total duration is active
+time plus idle time. Keystrokes per minute, mean and median interval, the
+coefficient of variation (cadence) and burst statistics are all calculated from
+the gaps under 15 s. Getters that return `Double` return `null` when there is
+not yet enough data.
 
-`PdfExportMenuGenerator` extends BlueJ's `MenuGenerator` and binds a
-`Runnable` export action to the **Tools → Export Fukurou PDF Report** menu
-item.
+## `com.fukurou.report`
+
+| Class | Purpose |
+|---|---|
+| `Generator` | Interface: `File generate(TelemetryData data) throws IOException`. Returns the file written. |
+| `JsonGenerator` | Writes `TelemetryData` as pretty-printed JSON with Jackson. |
+| `PdfGenerator` | Asks `ReportBuilder` for the report's blocks, has `ReportRenderer` draw them into a PDFBox document, and saves it. |
+| `ReportBuilder` | `build(TelemetryData)` returns the report as an ordered `List<ReportBlock>`: title, session details, key figures, two summary charts, the error-frequency chart, the class timeline and the error table. |
+| `ReportRenderer` | `render(PDDocument, List<ReportBlock>)` draws the blocks top to bottom on US Letter pages, starting a new page when a block does not fit. Throws `IOException` if one block is taller than a page. |
+| `Charts` | Static methods that build JFreeChart charts: `activeIdleDonut`, `compileOutcome`, `errorBar`, `classTimeline`. |
+| `OutputPaths` | Package-private. Chooses the output folder (the project folder, or `~/fukurou` as a fallback) and builds a file-system-safe name from the project name and session start time. |
+| `PdfExportMenuGenerator` | Extends BlueJ's `MenuGenerator`; adds **Export Fukurou PDF Report** to the Tools menu and runs the export action it was given. |
+
+## `com.fukurou.report.block`
+
+| Class | Purpose |
+|---|---|
+| `ReportBlock` | Interface for anything placed on a page: `height(contentWidth)` and `render(doc, content, x, yTop, contentWidth)`. |
+| `TextBlock` | Wrapped text in a given font, size and line spacing. Caches the wrapped lines for the last width used. |
+| `ChartBlock` | A JFreeChart chart drawn as an image at a fixed size. |
+| `RowBlock` | Places child blocks side by side with a gap; its height is the tallest child's. |
+| `TextWrapper` | Package-private. Splits text into lines that fit a width, breaks words that are too long, and replaces characters the PDF font cannot draw. |
+
+[Fukurou]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/Fukurou.java
+[CompileHandler]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/handlers/CompileHandler.java
+[LifecycleHandler]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/handlers/LifecycleHandler.java
+[InvocationHandler]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/handlers/InvocationHandler.java
+[EditorActivityHandler]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/handlers/EditorActivityHandler.java
+[TelemetryData]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/TelemetryData.java
+[SessionMetadata]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/SessionMetadata.java
+[CompileData]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/CompileData.java
+[LifecycleData]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/LifecycleData.java
+[InvocationData]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/InvocationData.java
+[EditorData]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/EditorData.java
+[EventLog]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/EventLog.java
+[TelemetryEvent]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/telemetry/TelemetryEvent.java
+[Generator]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/Generator.java
+[JsonGenerator]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/JsonGenerator.java
+[PdfGenerator]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/PdfGenerator.java
+[ReportBuilder]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/ReportBuilder.java
+[ReportRenderer]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/ReportRenderer.java
+[Charts]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/Charts.java
+[OutputPaths]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/OutputPaths.java
+[PdfExportMenuGenerator]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/PdfExportMenuGenerator.java
+[ReportBlock]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/block/ReportBlock.java
+[TextBlock]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/block/TextBlock.java
+[ChartBlock]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/block/ChartBlock.java
+[RowBlock]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/block/RowBlock.java
+[TextWrapper]: https://github.com/The-Objectors/Fukurou/blob/main/src/main/java/com/fukurou/report/block/TextWrapper.java
