@@ -96,7 +96,7 @@ These parts are checked manually in BlueJ and shown working in the demo video.
 
 ## Demo video
 
-**Demo video:** *link to be added once the video is uploaded to YouTube.*
+**Demo video:** [link](https://youtu.be/SjCumEFgrlU)
 
 The video shows Fukurou in three kinds of BlueJ session:
 
