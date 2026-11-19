@@ -42,15 +42,6 @@ flowchart LR
     Renderer --> Files
 ```
 
-## Class diagram
-
-![Fukurou overall class diagram](diagrams/01-overall.png)
-
-The overall class diagram, grouped by package. `Fukurou` owns one
-`TelemetryData`, which owns the six telemetry models. The handlers hold
-references to the models they update and to the shared `EventLog`. Detailed
-diagrams for each design pattern are on the [[Class Diagrams]] page.
-
 ## Responsibilities
 
 | Area | Classes | Responsibility |
